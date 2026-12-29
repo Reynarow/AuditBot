@@ -1,7 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
-import path from 'node:path';
 import {
   getDatabase,
   addMonitor,
@@ -10,8 +9,13 @@ import {
   getUserMonitorCount,
   isHostnameMonitoredByUser,
   getUniqueMonitoredHostnames,
+  getActiveMonitoredHostnames,
+  toggleMonitorPause,
   updateMonitorStatus,
+  markSslAlertSent,
   logAudit,
+  getUserAuditHistory,
+  getAuditSummary,
   getStats,
   getUserLang,
   setUserLang,
@@ -22,7 +26,6 @@ const TEST_DB_PATH = './data/test_bot.db';
 
 describe('Database Layer (SQLite)', () => {
   before(() => {
-    // Ensure clean state
     if (fs.existsSync(TEST_DB_PATH)) {
       fs.unlinkSync(TEST_DB_PATH);
     }
@@ -86,7 +89,7 @@ describe('Database Layer (SQLite)', () => {
     updateMonitorStatus('site-a.com', 'DOWN');
     const u1Monitors = getUserMonitors('user_1');
     const siteA = u1Monitors.find((m) => m.hostname === 'site-a.com');
-    assert.strictEqual(siteA.last_status, 'DOWN');
+    assert.strictEqual(siteA?.last_status, 'DOWN');
   });
 
   it('should log audits and update total audit stats', () => {
@@ -119,5 +122,42 @@ describe('Database Layer (SQLite)', () => {
 
     setUserLang(chatId, 'en');
     assert.strictEqual(getUserLang(chatId), 'en');
+  });
+
+  it('should toggle pause/resume and exclude paused monitors from active list', () => {
+    addMonitor('pause_user', 'paused-only.com', 'UP');
+    const monitors = getUserMonitors('pause_user');
+    const target = monitors.find((m) => m.hostname === 'paused-only.com');
+    assert.ok(target);
+
+    const paused = toggleMonitorPause(target.id, 'pause_user');
+    assert.strictEqual(paused?.is_paused, 1);
+
+    const activeHosts = getActiveMonitoredHostnames();
+    assert.ok(!activeHosts.includes('paused-only.com'));
+
+    markSslAlertSent(target.id, 14);
+    const reloaded = getUserMonitors('pause_user').find((m) => m.id === target.id);
+    assert.strictEqual(reloaded?.last_ssl_alert_days, 14);
+
+    const resumed = toggleMonitorPause(target.id, 'pause_user');
+    assert.strictEqual(resumed?.is_paused, 0);
+    assert.ok(getActiveMonitoredHostnames().includes('paused-only.com'));
+  });
+
+  it('should return user audit history and aggregated latency summary', () => {
+    logAudit({ chatId: 'hist_user', hostname: 'alpha.test', latencyMs: 100, statusCode: 200 });
+    logAudit({ chatId: 'hist_user', hostname: 'alpha.test', latencyMs: 200, statusCode: 200 });
+    logAudit({ chatId: 'hist_user', hostname: 'beta.test', latencyMs: 300, statusCode: 404 });
+
+    const allHist = getUserAuditHistory('hist_user', undefined, 5);
+    assert.strictEqual(allHist.length, 3);
+    assert.strictEqual(allHist[0].hostname, 'beta.test');
+
+    const alphaSummary = getAuditSummary('hist_user', 'alpha.test');
+    assert.strictEqual(alphaSummary.count, 2);
+    assert.strictEqual(alphaSummary.avgLatencyMs, 150);
+    assert.strictEqual(alphaSummary.minLatencyMs, 100);
+    assert.strictEqual(alphaSummary.maxLatencyMs, 200);
   });
 });

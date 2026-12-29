@@ -1,15 +1,21 @@
 import tls from 'node:tls';
 import config from '../config/env.js';
 
+export interface SSLCheckResult {
+  valid: boolean;
+  issuer: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  daysRemaining: number | null;
+  error: string | null;
+}
+
 /**
  * Strips protocol, port, path, and query parameters to extract a pure hostname.
- * @param {string} input
- * @returns {string} Clean hostname
  */
-export function extractHostname(input) {
+export function extractHostname(input: string): string {
   if (!input) return '';
   let str = input.trim();
-  // Add temporary protocol if missing so URL parser works correctly
   if (!/^https?:\/\//i.test(str)) {
     str = 'https://' + str;
   }
@@ -23,19 +29,11 @@ export function extractHostname(input) {
 
 /**
  * Checks the SSL/TLS certificate for a given hostname on port 443.
- *
- * @param {string} hostname Target domain or hostname
- * @param {number} [timeoutMs=config.sslTimeoutMs] Timeout in milliseconds
- * @returns {Promise<{
- *   valid: boolean,
- *   issuer: string|null,
- *   validFrom: string|null,
- *   validTo: string|null,
- *   daysRemaining: number|null,
- *   error: string|null
- * }>}
  */
-export async function checkSSL(hostname, timeoutMs = config.sslTimeoutMs) {
+export async function checkSSL(
+  hostname: string,
+  timeoutMs: number = config.sslTimeoutMs
+): Promise<SSLCheckResult> {
   const host = extractHostname(hostname);
 
   if (!host) {
@@ -49,32 +47,32 @@ export async function checkSSL(hostname, timeoutMs = config.sslTimeoutMs) {
     };
   }
 
-  return new Promise((resolve) => {
+  return new Promise<SSLCheckResult>((resolve) => {
     let resolved = false;
 
-    const finish = (result) => {
+    const finish = (result: SSLCheckResult): void => {
       if (!resolved) {
         resolved = true;
         resolve(result);
       }
     };
 
-    const options = {
+    const options: tls.ConnectionOptions = {
       host,
       port: 443,
       servername: host,
-      rejectUnauthorized: false, // Allows inspecting expired or invalid cert details
+      rejectUnauthorized: false,
       timeout: timeoutMs,
     };
 
-    let socket;
+    let socket: tls.TLSSocket | undefined;
     try {
       socket = tls.connect(options, () => {
         try {
-          const cert = socket.getPeerCertificate();
+          const cert = socket?.getPeerCertificate();
 
           if (!cert || Object.keys(cert).length === 0) {
-            socket.destroy();
+            socket?.destroy();
             return finish({
               valid: false,
               issuer: null,
@@ -91,24 +89,28 @@ export async function checkSSL(hostname, timeoutMs = config.sslTimeoutMs) {
             ? Math.floor((new Date(validTo).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
             : null;
 
-          // Resolve issuer name nicely
-          const issuerName =
+          const rawIssuer =
             cert.issuer?.O ||
             cert.issuer?.CN ||
             (typeof cert.issuer === 'string' ? cert.issuer : 'Unknown Issuer');
+          const issuerName = Array.isArray(rawIssuer) ? rawIssuer.join(', ') : rawIssuer;
 
-          const isAuthorized = socket.authorized === true;
+          const isAuthorized = socket?.authorized === true;
           const hasExpired = daysRemaining !== null && daysRemaining <= 0;
 
+          const authError = socket?.authorizationError
+            ? String(socket.authorizationError)
+            : null;
+
           const error = !isAuthorized
-            ? socket.authorizationError || (hasExpired ? 'Certificate expired' : 'Untrusted Certificate Authority')
+            ? authError || (hasExpired ? 'Certificate expired' : 'Untrusted Certificate Authority')
             : hasExpired
               ? 'Certificate expired'
               : null;
 
           const valid = isAuthorized && !hasExpired;
 
-          socket.destroy();
+          socket?.destroy();
           return finish({
             valid,
             issuer: issuerName,
@@ -118,20 +120,20 @@ export async function checkSSL(hostname, timeoutMs = config.sslTimeoutMs) {
             error,
           });
         } catch (err) {
-          socket.destroy();
+          socket?.destroy();
           return finish({
             valid: false,
             issuer: null,
             validFrom: null,
             validTo: null,
             daysRemaining: null,
-            error: err.message,
+            error: err instanceof Error ? err.message : String(err),
           });
         }
       });
 
       socket.on('timeout', () => {
-        socket.destroy();
+        socket?.destroy();
         finish({
           valid: false,
           issuer: null,
@@ -142,8 +144,8 @@ export async function checkSSL(hostname, timeoutMs = config.sslTimeoutMs) {
         });
       });
 
-      socket.on('error', (err) => {
-        socket.destroy();
+      socket.on('error', (err: NodeJS.ErrnoException) => {
+        socket?.destroy();
         finish({
           valid: false,
           issuer: null,
@@ -154,14 +156,14 @@ export async function checkSSL(hostname, timeoutMs = config.sslTimeoutMs) {
         });
       });
     } catch (err) {
-      if (socket) socket.destroy();
+      socket?.destroy();
       finish({
         valid: false,
         issuer: null,
         validFrom: null,
         validTo: null,
         daysRemaining: null,
-        error: err.message,
+        error: err instanceof Error ? err.message : String(err),
       });
     }
   });

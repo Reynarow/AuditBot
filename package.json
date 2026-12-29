@@ -1,16 +1,19 @@
 {
   "name": "web-audit-uptime-monitor-bot",
   "version": "1.0.0",
-  "description": "Production-ready Telegram bot for automated web auditing and uptime monitoring with live stats API.",
+  "description": "Production-ready TypeScript Telegram bot for automated web auditing and uptime monitoring with live stats API.",
   "type": "module",
-  "main": "src/index.js",
+  "main": "dist/index.js",
   "scripts": {
-    "start": "node src/index.js",
-    "dev": "node --watch src/index.js",
-    "test": "node --test"
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "test": "tsx --test test/*.test.ts"
   },
   "keywords": [
     "telegram-bot",
+    "typescript",
     "uptime-monitor",
     "website-auditor",
     "ssl-checker",
@@ -26,5 +29,12 @@
     "dotenv": "^16.4.7",
     "grammy": "^1.35.0",
     "node-cron": "^3.0.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.10.2",
+    "@types/node-cron": "^3.0.11",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
   }
 }

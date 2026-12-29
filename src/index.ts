@@ -1,17 +1,18 @@
+import type { Bot } from 'grammy';
 import config from './config/env.js';
 import { getDatabase, closeDatabase } from './db/database.js';
 import { startStatsServer, stopStatsServer } from './api/statsServer.js';
 import { startMonitor, stopMonitor } from './services/monitor.js';
 import { createBot } from './bot/bot.js';
 
-let botInstance = null;
+let botInstance: Bot | null = null;
 let isShuttingDown = false;
 
-function printBanner() {
+function printBanner(): void {
   console.log(`
 ╔═══════════════════════════════════════════════════════════════╗
 ║                                                               ║
-║        🚀 Web Audit & Uptime Monitor Bot (Production)         ║
+║   🚀 Web Audit & Uptime Monitor Bot (TypeScript / Node 20+)   ║
 ║             Portfolio Showcase Engine by Reza                 ║
 ║                                                               ║
 ╚═══════════════════════════════════════════════════════════════╝
@@ -21,17 +22,16 @@ function printBanner() {
 /**
  * Main application bootstrap function.
  */
-async function main() {
+async function main(): Promise<void> {
   printBanner();
 
   console.log('📦 [Database] Initializing SQLite database...');
   getDatabase();
   console.log(`✅ [Database] Connected to ${config.databasePath}`);
 
-  console.log(`🌐 [Stats API] Starting lightweight HTTP metrics server...`);
+  console.log('🌐 [Stats API] Starting lightweight HTTP metrics server...');
   await startStatsServer(config.port);
 
-  // Validate Bot Token
   if (!config.botToken || config.botToken.includes('ReplaceWithYourOwn')) {
     console.warn(`
 ⚠️  [Bot Warning] No valid BOT_TOKEN provided in .env!
@@ -52,42 +52,48 @@ async function main() {
   startMonitor(botInstance);
 
   console.log('🚀 [Telegram Bot] Starting Long Polling...');
-  botInstance.start({
+  void botInstance.start({
     drop_pending_updates: true,
     onStart: (botInfo) => {
       console.log(`✅ [Telegram Bot] Successfully started as @${botInfo.username}`);
-      console.log(`📡 [System Ready] Bot is actively listening for audits and monitoring alerts.`);
+      void botInstance?.api
+        .setMyCommands([
+          { command: 'start', description: 'Start bot & show welcome guide' },
+          { command: 'list', description: 'Manage monitored websites' },
+          { command: 'ssl', description: 'Inspect SSL/TLS certificate' },
+          { command: 'history', description: 'View recent audit history' },
+          { command: 'stats', description: 'View personal & global stats' },
+          { command: 'lang', description: 'Switch language (EN / فارسی)' },
+          { command: 'help', description: 'Show usage guide' },
+        ])
+        .catch((err) => console.warn('⚠️ Could not register command menu:', err));
+      console.log('📡 [System Ready] Bot is actively listening for audits and monitoring alerts.');
     },
   });
 }
 
 /**
  * Handles graceful shutdown for all active sub-systems.
- * @param {string} signal
  */
-async function shutdown(signal) {
+async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
 
   console.log(`\n🛑 [Shutdown] Received ${signal}. Commencing graceful teardown...`);
 
   try {
-    // 1. Stop Telegram bot long polling
     if (botInstance) {
       console.log('🤖 [Telegram Bot] Stopping polling listener...');
       await botInstance.stop();
       console.log('✅ [Telegram Bot] Polling stopped.');
     }
 
-    // 2. Stop node-cron monitor
     console.log('⏱ [Monitor] Stopping scheduled cron tasks...');
     stopMonitor();
 
-    // 3. Stop Stats HTTP server
     console.log('🌐 [Stats API] Stopping HTTP server...');
     await stopStatsServer();
 
-    // 4. Close database connection
     console.log('📦 [Database] Closing SQLite connection...');
     closeDatabase();
     console.log('✅ [Database] Closed cleanly.');
@@ -100,16 +106,14 @@ async function shutdown(signal) {
   }
 }
 
-// Register process termination signal handlers
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
-// Handle unexpected errors safely
-process.on('uncaughtException', (err) => {
+process.on('uncaughtException', (err: Error) => {
   console.error('💥 [Uncaught Exception]:', err);
 });
 
-process.on('unhandledRejection', (reason, promise) => {
+process.on('unhandledRejection', (reason: unknown, promise: Promise<unknown>) => {
   console.error('💥 [Unhandled Rejection] at:', promise, 'reason:', reason);
 });
 
